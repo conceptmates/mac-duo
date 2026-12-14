@@ -2,6 +2,7 @@
 # Publish a release: build on the build Mac, upload zips to GitHub, update the Homebrew tap.
 #
 #   tools/release.sh            # uses the version in VERSION
+#   tools/release.sh --tap-only # only rewrite the Homebrew casks for that version
 #
 # Settings (env or a git-ignored .release.env next to VERSION):
 #   BUILD_HOST  ssh host that builds and signs (default: local build)
@@ -17,11 +18,17 @@ BUILD_DIR="${BUILD_DIR:-macduo-build}"
 VER=$(cat VERSION)
 TAG="v$VER"
 
-[ -z "$(git status --porcelain)" ] || { echo "Commit your changes first." >&2; exit 1; }
-gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 && { echo "$TAG already released; bump VERSION." >&2; exit 1; }
-
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
+sha() { shasum -a 256 "$out/$1" | cut -d' ' -f1; }
+
+TAP_ONLY=0
+[ "${1:-}" = --tap-only ] && TAP_ONLY=1   # rewrite the casks for an existing release
+if [ $TAP_ONLY = 1 ]; then
+  gh release download "$TAG" -R "$REPO" -D "$out" -p '*.zip'
+else
+[ -z "$(git status --porcelain)" ] || { echo "Commit your changes first." >&2; exit 1; }
+gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 && { echo "$TAG already released; bump VERSION." >&2; exit 1; }
 
 zip_all='cd dist && mkdir -p release &&
   ditto -c -k --keepParent "Mac Duo.app"            "release/Mac-Duo-universal.zip" &&
@@ -39,8 +46,6 @@ else
   ./build.sh >/dev/null
   (eval "$zip_all") && cp dist/release/*.zip "$out/"
 fi
-
-sha() { shasum -a 256 "$out/$1" | cut -d' ' -f1; }
 
 echo "==> Publishing GitHub release $TAG"
 git tag -a "$TAG" -m "Mac Duo $VER" 2>/dev/null || true
@@ -61,6 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash -s hos
 
 \`-arm64\` zips are for Apple silicon, \`-universal\` for Intel (and work on Apple silicon too)." \
   "$out"/*.zip
+fi
 
 echo "==> Updating tap $TAP_REPO"
 tap=$(mktemp -d)
@@ -73,23 +79,26 @@ cask "$1" do
   version "$VER"
 
   on_arm do
-    url "https://github.com/$REPO/releases/download/v#{version}/$5"
     sha256 "$(sha "$5")"
+
+    url "https://github.com/$REPO/releases/download/v#{version}/$5"
   end
   on_intel do
-    url "https://github.com/$REPO/releases/download/v#{version}/$6"
     sha256 "$(sha "$6")"
+
+    url "https://github.com/$REPO/releases/download/v#{version}/$6"
   end
 
   name "$2"
   desc "$4"
   homepage "https://github.com/$REPO"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "$2.app"
 
-  # Signed with Mac Duo's own certificate, not notarized by Apple.
+  # Signed with Mac Duo's own certificate, not notarized by Apple, so clear the quarantine flag
+  # or Gatekeeper refuses to open it. No install step can do this yet, so this stays a postflight.
   postflight do
     system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/$2.app"]
   end
@@ -97,16 +106,16 @@ cask "$1" do
   uninstall quit:       "$3",
             login_item: "$2"
 
-  zap trash: [
+  zap trash: [$7
+    "~/Library/Logs/Beam",
     "~/Library/Preferences/$3.plist",
-    "~/Library/Logs/Beam",$7
   ]
 end
 EOF
 }
-cask mac-duo      "Mac Duo"      dev.beam.view "View and control another Mac over a direct Wi-Fi link" \
+cask mac-duo      "Mac Duo"      dev.beam.view "Screen, keyboard and mouse sharing over a direct Wi-Fi link" \
   Mac-Duo-arm64.zip Mac-Duo-universal.zip ""
-cask mac-duo-host "Mac Duo Host" dev.beam.host "Share this Mac's screen, keyboard and mouse with Mac Duo" \
+cask mac-duo-host "Mac Duo Host" dev.beam.host "Share this computer's screen, keyboard and mouse with a viewer" \
   Mac-Duo-Host-arm64.zip Mac-Duo-Host-universal.zip '
     "~/Library/Application Support/Beam",'
 
