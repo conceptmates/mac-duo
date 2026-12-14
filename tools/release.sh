@@ -6,13 +6,13 @@
 # Settings (env or a git-ignored .release.env next to VERSION):
 #   BUILD_HOST  ssh host that builds and signs (default: local build)
 #   BUILD_DIR   checkout path on BUILD_HOST, relative to its home (default: macduo-build)
-#   TAP_REPO    Homebrew tap repo (default: conceptmates/homebrew-tap)
+#   TAP_REPO    Homebrew tap repo (default: conceptmates/homebrew-macduo)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f .release.env ] && . ./.release.env
 
 REPO="conceptmates/mac-duo"
-TAP_REPO="${TAP_REPO:-conceptmates/homebrew-tap}"
+TAP_REPO="${TAP_REPO:-conceptmates/homebrew-macduo}"
 BUILD_DIR="${BUILD_DIR:-macduo-build}"
 VER=$(cat VERSION)
 TAG="v$VER"
@@ -48,8 +48,8 @@ git push -q origin "$TAG"
 gh release create "$TAG" -R "$REPO" --title "Mac Duo $VER" --notes "Install:
 
 \`\`\`sh
-brew install --cask conceptmates/tap/mac-duo        # viewer
-brew install --cask conceptmates/tap/mac-duo-host   # host (the Mac being controlled)
+brew install --cask conceptmates/macduo/mac-duo        # viewer
+brew install --cask conceptmates/macduo/mac-duo-host   # host (the Mac being controlled)
 \`\`\`
 
 or

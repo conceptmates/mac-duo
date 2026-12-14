@@ -35,8 +35,9 @@ on Apple frameworks.
 Homebrew:
 
 ```sh
-brew install --cask conceptmates/tap/mac-duo        # viewer (the Mac you sit at)
-brew install --cask conceptmates/tap/mac-duo-host   # host (the Mac being controlled)
+brew tap conceptmates/macduo && brew trust conceptmates/macduo   # newer Homebrew asks to trust outside taps
+brew install --cask conceptmates/macduo/mac-duo        # viewer (the Mac you sit at)
+brew install --cask conceptmates/macduo/mac-duo-host   # host (the Mac being controlled)
 ```
 
 Or with curl:
@@ -89,4 +90,4 @@ the same lets existing permissions and pairing carry over.
 
 Bump `VERSION`, commit, then run `tools/release.sh`. It builds and signs the apps, uploads
 the zips to a GitHub release, and updates the casks in
-[conceptmates/homebrew-tap](https://github.com/conceptmates/homebrew-tap).
+[conceptmates/homebrew-macduo](https://github.com/conceptmates/homebrew-macduo).
