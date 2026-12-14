@@ -2,13 +2,14 @@
 # Builds universal (arm64 + x86_64) "Mac Duo Host.app" and "Mac Duo.app" into dist/.
 set -euo pipefail
 cd "$(dirname "$0")"
+VERSION=$(cat VERSION)
 swift build -c release --arch arm64 --arch x86_64
 BIN=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
 rm -rf dist && mkdir -p dist
 
 # Stable signature so macOS keeps Screen Recording / Accessibility across rebuilds.
 # Uses the local "Beam Local Signing" keychain if present, else SIGN_ID, else ad-hoc.
-SIGN_KC="${SIGN_KC:-$HOME/mhd_ibrahim/beam-signing/beam.keychain-db}"
+SIGN_KC="${SIGN_KC:-$HOME/.macduo-signing/beam.keychain-db}"
 KC_ARGS=()
 if [ -z "${SIGN_ID:-}" ] && [ -f "$SIGN_KC" ]; then
   security unlock-keychain -p "${SIGN_KC_PASS:-beam}" "$SIGN_KC"
@@ -45,8 +46,8 @@ make_app() { # name exe bundleId uiElement iconVariant
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>$3</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><$4/>
   <key>NSHighResolutionCapable</key><true/>

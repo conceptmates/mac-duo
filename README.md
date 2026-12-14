@@ -30,6 +30,27 @@ on Apple frameworks.
   pauses encoding and lowers the bitrate instead of letting frames queue up.
 - **Open at Login** setting on both apps. The host turns it on by default.
 
+## Install
+
+Homebrew:
+
+```sh
+brew install --cask conceptmates/tap/mac-duo        # viewer (the Mac you sit at)
+brew install --cask conceptmates/tap/mac-duo-host   # host (the Mac being controlled)
+```
+
+Or with curl:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/conceptmates/mac-duo/main/install.sh | bash          # viewer
+curl -fsSL https://raw.githubusercontent.com/conceptmates/mac-duo/main/install.sh | bash -s host  # host
+curl -fsSL https://raw.githubusercontent.com/conceptmates/mac-duo/main/install.sh | bash -s both  # both
+```
+
+Run the same command again to update. Apple-silicon Macs get an arm64 build, Intel Macs a
+universal one. The apps are signed with Mac Duo's own certificate rather than notarized by
+Apple, so both installers clear the download quarantine flag.
+
 ## Build
 
 ```sh
@@ -63,3 +84,9 @@ permissions must be granted again after each rebuild.
 
 The internal names still say "Beam", the project's working title. Keeping the bundle IDs
 the same lets existing permissions and pairing carry over.
+
+## Releasing
+
+Bump `VERSION`, commit, then run `tools/release.sh`. It builds and signs the apps, uploads
+the zips to a GitHub release, and updates the casks in
+[conceptmates/homebrew-tap](https://github.com/conceptmates/homebrew-tap).
