@@ -31,8 +31,10 @@ func run(_ endpoint: NWEndpoint, code: String, link: Beam.Link, interface: NWInt
                 let ft = FileTransfer(queue: q)
                 ft.send = { t, d in c.send(t, d) }
                 ft.onLog = { print($0) }
-                ft.onProgress = { name, frac, done, _ in
-                    if done { print(String(format: "DONE %@ in %.2f s", name, Date().timeIntervalSince(sendStart))) }
+                ft.onStatus = { st in
+                    if st.state == .running { print("  \(st.title) — \(st.detail)") }
+                    else if st.state == .done { print(String(format: "DONE %@ in %.2f s", st.name, Date().timeIntervalSince(sendStart))) }
+                    else if !st.isActive { print("END \(st.title)") }
                 }
                 files = ft
                 sendStart = Date()
@@ -55,7 +57,7 @@ func run(_ endpoint: NWEndpoint, code: String, link: Beam.Link, interface: NWInt
     c.onMessage = { t, d in
         switch t {
         case .format: formats += 1
-        case .fileOffer, .fileChunk, .fileAck, .fileDone:
+        case .fileOffer, .fileChunk, .fileAck, .fileDone, .fileCancel:
             files?.handle(t, d)
         case .pong:
             var rd = ByteReader(d)

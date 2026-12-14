@@ -55,6 +55,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         view.remoteCursor = remoteCursorArg
         view.canDrop = { [weak self] in self?.connected == true }
         view.onDropFiles = { [weak self] urls in self?.files?.sendFiles(urls) }
+        view.hud.onCancel = { [weak self] in self?.files?.cancelAll() }
         clipboard.enabled = defaults.object(forKey: "clipboardSync") as? Bool ?? true
         clipboard.onLog = { BeamLog.info("beam-\($0)") }
         clipboard.send = { [weak self] d in self?.net.async { if self?.connected == true { self?.conn?.send(.clipboard, d) } } }
@@ -260,10 +261,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let ft = FileTransfer(queue: net)
         ft.send = { [weak c] t, d in c?.send(t, d) }
         ft.onLog = { BeamLog.info($0) }
-        ft.onProgress = { [weak self] name, frac, done, incoming in
-            let text = done ? (incoming ? "Received \(name) — in Downloads" : "Sent \(name) ✓")
-                            : String(format: "%@ %@… %.0f%%", incoming ? "Receiving" : "Sending", name, frac * 100)
-            DispatchQueue.main.async { self?.view.showToast(text, autoHide: done) }
+        ft.onStatus = { [weak self] st in
+            DispatchQueue.main.async { self?.view.showTransfer(st) }
         }
         files = ft
         c.onState = { [weak self, weak c] st in
@@ -309,7 +308,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.view.receive(data)
             case .clipboard:
                 self.clipboard.apply(data)
-            case .fileOffer, .fileChunk, .fileAck, .fileDone:
+            case .fileOffer, .fileChunk, .fileAck, .fileDone, .fileCancel:
                 self.files?.handle(type, data)
             case .pong:
                 var rd = ByteReader(data)

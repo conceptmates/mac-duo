@@ -105,6 +105,7 @@ final class Server {
     var starting = false
     var sleepAssertion: IOPMAssertionID = 0
     var onStatus: ((String) -> Void)?
+    var onTransfer: ((TransferStatus) -> Void)?
 
     init(cfg: Config, code: String) {
         self.cfg = cfg
@@ -153,6 +154,10 @@ final class Server {
 
     var hasViewers: Bool { net.sync { !sessions.isEmpty } }
 
+    func cancelTransfers() {
+        net.async { for s in self.sessions.values { s.files.cancelAll() } }
+    }
+
     private func broadcast(_ type: MsgType, _ data: Data, except: Session?) {
         for s in sessions.values where s !== except { s.conn.send(type, data) }
     }
@@ -166,6 +171,7 @@ final class Server {
             case .ready:
                 guard self.sessions.count < Self.maxSessions else { log("refused \(c.endpoint): \(Self.maxSessions) viewers already"); fc.cancel(); return }
                 let session = Session(fc, direct: "\(c.endpoint)".contains("awdl"), queue: self.net)
+                session.files.onStatus = { [weak self] st in self?.onTransfer?(st) }
                 self.sessions[id] = session
                 log("viewer joined: \(c.endpoint) (\(self.sessions.count) connected)")
                 self.connectedStatus()
@@ -197,7 +203,7 @@ final class Server {
             case .frameAck:
                 var r = ByteReader(data)
                 if let s = try? r.u32() { self.ack(session, s) }
-            case .fileOffer, .fileChunk, .fileAck, .fileDone:
+            case .fileOffer, .fileChunk, .fileAck, .fileDone, .fileCancel:
                 session.files.handle(type, data)
             default: break
             }
@@ -388,6 +394,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var server: Server!
     let permissions = PermissionsWindow()
     let statusLine = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
+    let transferLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let transferDetail = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let cancelTransferItem = NSMenuItem(title: "Cancel Transfer", action: #selector(cancelTransfer), keyEquivalent: "")
+    var connectedDot = ""
+    var transferHide: DispatchWorkItem?
+    var transferActive = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let cfg = Config(CommandLine.arguments)
@@ -406,6 +418,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         statusLine.isEnabled = false
         menu.addItem(statusLine)
+        for t in [transferLine, transferDetail, cancelTransferItem] { t.isHidden = true; menu.addItem(t) }
+        transferLine.isEnabled = false
+        transferDetail.isEnabled = false
+        cancelTransferItem.target = self
         menu.addItem(.separator())
         let codeItem = NSMenuItem(title: "Copy Pairing Code (\(code))", action: #selector(copyCode), keyEquivalent: "")
         codeItem.target = self
@@ -436,12 +452,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         server = Server(cfg: cfg, code: code)
         server.onStatus = { [weak self] s in
             // Friendly wording for the menu; the log keeps the technical detail.
-            self?.statusLine.title = s.hasPrefix("Waiting") ? "Ready — waiting for your Mac" : s.hasPrefix("Waiting") ? "Ready — waiting for your Mac"
-                : s
-            self?.item.button?.title = s.hasPrefix("●") ? " ●" : ""
+            self?.statusLine.title = s.hasPrefix("Waiting") ? "Ready — waiting for your Mac" : s
+            self?.connectedDot = s.hasPrefix("●") ? " ●" : ""
+            if self?.transferActive == false { self?.refreshButtonTitle(nil) } // don't wipe "↓ 34%"
             // A viewer tried to connect but we can't capture or inject yet: ask on this screen.
             if s.hasPrefix("●") || s.hasPrefix("Error"), !PermissionsWindow.allOK { self?.permissions.show() }
         }
+        server.onTransfer = { [weak self] st in DispatchQueue.main.async { self?.showTransfer(st) } }
         do { try server.start() } catch {
             log("listener failed: \(error)")
             statusLine.title = "Error: \(error.localizedDescription)"
@@ -450,6 +467,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func showPermissions() { permissions.show() }
+
+    @objc func cancelTransfer() { server.cancelTransfers() }
+
+    /// Menu bar shows "↓ 34%" next to the icon; the menu shows name, size, speed and time left.
+    func showTransfer(_ st: TransferStatus) {
+        transferHide?.cancel()
+        transferHide = nil
+        transferActive = st.isActive
+        transferLine.title = st.title
+        transferDetail.title = st.detail
+        transferLine.isHidden = false
+        transferDetail.isHidden = false
+        cancelTransferItem.isHidden = !st.isActive
+        transferLine.image = NSImage(systemSymbolName: st.incoming ? "arrow.down.circle" : "arrow.up.circle", accessibilityDescription: nil)
+        if st.isActive {
+            refreshButtonTitle(st.short)
+        } else {
+            refreshButtonTitle(st.state == .done ? " ✓" : nil)
+            let w = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                for t in [self.transferLine, self.transferDetail, self.cancelTransferItem] { t.isHidden = true }
+                self.transferHide = nil
+                self.refreshButtonTitle(nil)
+            }
+            transferHide = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + (st.state == .done ? 6 : 4), execute: w)
+        }
+    }
+
+    func refreshButtonTitle(_ transfer: String?) {
+        let t = transfer.map { " " + $0.trimmingCharacters(in: .whitespaces) } ?? connectedDot
+        item.button?.title = t
+        item.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+    }
 
     @objc func chooseFilesToSend() {
         let panel = NSOpenPanel()

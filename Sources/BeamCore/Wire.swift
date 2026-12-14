@@ -83,6 +83,7 @@ public enum MsgType: UInt8 {
     case fileChunk = 17       // u32 id, u64 offset, bytes
     case fileAck = 18         // u32 id, u64 bytes received so far
     case fileDone = 19        // u32 id
+    case fileCancel = 20      // u32 id, u8 side (0 = sender's own transfer, 1 = the receiver gave up on it)
 }
 
 public enum Codec: UInt8 { case h264 = 0, hevc = 1 }

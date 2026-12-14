@@ -34,6 +34,19 @@ final class StreamView: NSView {
         toast.layer?.cornerRadius = 8
         toast.isHidden = true
         addSubview(toast)
+        hud.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+        hud.frame.origin = CGPoint(x: (frame.width - TransferHUD.size.width) / 2, y: 20)
+        addSubview(hud)
+    }
+
+    let hud = TransferHUD(frame: .zero)
+
+    /// Progress card for file transfers (replaces the plain text toast for those).
+    func showTransfer(_ s: TransferStatus) {
+        toastHide?.cancel()
+        toast.isHidden = true
+        hud.frame.origin = CGPoint(x: (bounds.width - TransferHUD.size.width) / 2, y: 20)
+        hud.update(s)
     }
 
     // MARK: Drag & drop files → the other Mac
