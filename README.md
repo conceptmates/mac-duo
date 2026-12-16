@@ -15,12 +15,15 @@ on Apple frameworks.
 
 - **Direct link.** Connects over AWDL, the peer-to-peer Wi-Fi that AirPlay and AirDrop
   use, so traffic never goes through your router. `--link lan` uses the router instead.
+- **Tailscale from anywhere.** When the other Mac isn't nearby, the viewer connects over your
+  own [Tailscale](https://tailscale.com) network, and goes back to the direct link once the
+  Macs are near each other again. See [Away from home](#away-from-home).
 - **Pairing code.** Connections use TLS with a key made from a code shown in the host's
   menu. No Apple ID is involved.
 - **Several viewers at once.** Up to 4 Macs can watch and control the host together. A
   viewer that stops responding for 3 s is dropped so it can't freeze the others.
-- **Smoothness setting.** Choose Fastest (no buffer), Balanced (60 ms) or Smoothest
-  (120 ms, like AirPlay).
+- **Smoothness setting.** Automatic (waits only as long as the link needs), Fastest (no
+  buffer), Balanced (60 ms) or Smoothest (120 ms, like AirPlay).
 - **Clipboard sharing in both directions.** Text, rich text, HTML and images. Items that
   password managers mark as private are never sent.
 - **Drag and drop files.** Drop files or folders on the viewer window to send them to the
@@ -72,6 +75,19 @@ permissions must be granted again after each rebuild.
    when its window asks, then relaunch it.
 2. On the other Mac, open **Mac Duo** and enter the pairing code from the host's menu.
    Allow local network access when macOS asks.
+
+## Away from home
+
+1. Install Tailscale on both Macs and turn it on. They must be in the same tailnet, or the
+   host shared into the viewer's.
+2. Connect once while the Macs are near each other. The host tells the viewer its Tailscale
+   address. If they were never nearby, copy the address from the host's menu and enter it
+   under **Mac Duo → Connection → Tailscale Address…**
+
+**Connection** also offers *Direct Link Only* and *Tailscale Only* (`--link direct`,
+`--link tailscale`; `--link auto` is the default). The host must be awake, so turn off
+automatic sleep there. Over Tailscale the picture starts at a lower quality and improves as
+far as the internet connection allows, and clipboards over 1 MB aren't sent (drop the file on the window instead).
 
 ## Layout
 

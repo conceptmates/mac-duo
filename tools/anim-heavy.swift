@@ -3,8 +3,13 @@ import AppKit
 let secs = Double(CommandLine.arguments.dropFirst().first ?? "10") ?? 10
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let f = NSScreen.main!.visibleFrame.insetBy(dx: 40, dy: 40)
-let w = NSWindow(contentRect: f, styleMask: [.titled], backing: .buffered, defer: false)
+// ANIM_SCREEN=<text> puts it on the display whose name contains that (e.g. a Mac Duo virtual display).
+let want = ProcessInfo.processInfo.environment["ANIM_SCREEN"] ?? ""
+let scr = NSScreen.screens.first { !want.isEmpty && $0.localizedName.contains(want) } ?? NSScreen.main!
+print("on", scr.localizedName, scr.frame)
+let f = scr.visibleFrame.insetBy(dx: 40, dy: 40)
+let w = NSWindow(contentRect: f, styleMask: [.titled], backing: .buffered, defer: false, screen: scr)
+w.setFrame(w.frameRect(forContentRect: f), display: false)
 w.title = "Beam heavy animation test"
 w.level = .floating
 let root = w.contentView!

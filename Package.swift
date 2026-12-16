@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "BeamCore"),
-        .executableTarget(name: "BeamHost", dependencies: ["BeamCore"]),
+        .target(name: "CVirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics")]),
+        .executableTarget(name: "BeamHost", dependencies: ["BeamCore", "CVirtualDisplay"]),
         .executableTarget(name: "BeamView", dependencies: ["BeamCore"]),
         .executableTarget(name: "BeamProbe", dependencies: ["BeamCore"]),
     ]

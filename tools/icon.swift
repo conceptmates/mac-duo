@@ -1,4 +1,4 @@
-// Mac Duo app icon: two displays joined by a signal arc on a macOS squircle.
+// Mac Duo app icon: one plain MacBook on a macOS squircle.
 //   swiftc -O tools/icon.swift -o icon && ./icon out.png [viewer|host]
 // Renders 1024×1024 on Apple's icon grid (824 pt body, 100 pt margin).
 import AppKit
@@ -37,48 +37,27 @@ let sheen = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [colo
 cg.drawLinearGradient(sheen, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 560), options: [])
 cg.restoreGState()
 
-// --- two displays
-func display(centerX x: CGFloat, mirrored: Bool) {
-    let w: CGFloat = 278, h: CGFloat = 196, y: CGFloat = 392
-    let frame = CGRect(x: x - w / 2, y: y, width: w, height: h)
-    cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -8), blur: 18, color: color(0x000000, 0.28))
-    cg.addPath(CGPath(roundedRect: frame, cornerWidth: 26, cornerHeight: 26, transform: nil))
-    cg.setFillColor(color(0xFFFFFF)); cg.fillPath()
-    cg.restoreGState()
-    // screen
-    let screen = frame.insetBy(dx: 15, dy: 15)
-    cg.saveGState()
-    cg.addPath(CGPath(roundedRect: screen, cornerWidth: 13, cornerHeight: 13, transform: nil)); cg.clip()
-    let sg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [color(top, 0.95), color(bottom)] as CFArray, locations: [0, 1])!
-    cg.drawLinearGradient(sg, start: CGPoint(x: screen.minX, y: screen.maxY), end: CGPoint(x: screen.maxX, y: screen.minY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-    // the same window on both screens = "mirrored"
-    let win = CGRect(x: screen.midX - 62, y: screen.midY - 36, width: 124, height: 78)
-    cg.addPath(CGPath(roundedRect: win, cornerWidth: 10, cornerHeight: 10, transform: nil))
-    cg.setFillColor(color(0xFFFFFF, 0.9)); cg.fillPath()
-    cg.setFillColor(color(bottom, 0.55))
-    cg.fill(CGRect(x: win.minX, y: win.maxY - 16, width: win.width, height: 16).insetBy(dx: 0, dy: 0))
-    cg.restoreGState()
-    // stand
-    cg.setFillColor(color(0xFFFFFF, 0.95))
-    cg.fill(CGRect(x: x - 19, y: y - 40, width: 38, height: 42))
-    cg.addPath(CGPath(roundedRect: CGRect(x: x - 66, y: y - 54, width: 132, height: 18), cornerWidth: 9, cornerHeight: 9, transform: nil))
-    cg.fillPath()
-}
-display(centerX: 512 - 152, mirrored: false)
-display(centerX: 512 + 152, mirrored: true)
-
-// --- signal arc linking them (direct link)
-let c = CGPoint(x: 512, y: 640)
-cg.setLineCap(.round)
-for (i, r) in [CGFloat(46), 92, 138].enumerated() {
-    cg.setStrokeColor(color(0xFFFFFF, 1 - CGFloat(i) * 0.22))
-    cg.setLineWidth(24)
-    cg.addArc(center: c, radius: r, startAngle: .pi * 0.22, endAngle: .pi * 0.78, clockwise: false)
-    cg.strokePath()
-}
+// --- the MacBook: a white lid with the background showing through as its screen, and the base
+func rounded(_ r: CGRect, _ radius: CGFloat) -> CGPath { CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil) }
 cg.setFillColor(color(0xFFFFFF))
-cg.fillEllipse(in: CGRect(x: c.x - 17, y: c.y - 17, width: 34, height: 34))
+
+let lid = CGRect(x: 272, y: 400, width: 480, height: 316)
+cg.addPath(rounded(lid, 40))
+cg.addPath(rounded(lid.insetBy(dx: 32, dy: 32), 14))
+cg.fillPath(using: .evenOdd)
+
+// Base: wider than the lid, round at the bottom, with the notch you open it by.
+let base = CGRect(x: 200, y: 324, width: 624, height: 48)
+let slab = CGMutablePath()
+slab.move(to: CGPoint(x: base.minX, y: base.maxY))
+slab.addLine(to: CGPoint(x: base.maxX, y: base.maxY))
+slab.addArc(tangent1End: CGPoint(x: base.maxX, y: base.minY), tangent2End: CGPoint(x: base.midX, y: base.minY), radius: 40)
+slab.addArc(tangent1End: CGPoint(x: base.minX, y: base.minY), tangent2End: CGPoint(x: base.minX, y: base.maxY), radius: 40)
+slab.closeSubpath()
+let notch = CGMutablePath()
+notch.addRoundedRect(in: CGRect(x: 512 - 66, y: base.maxY - 18, width: 132, height: 40), cornerWidth: 16, cornerHeight: 16)
+cg.addPath(slab.subtracting(notch))
+cg.fillPath()
 
 NSGraphicsContext.restoreGraphicsState()
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))

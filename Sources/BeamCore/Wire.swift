@@ -28,8 +28,15 @@ public enum Beam {
     ///  - lan:    router / Ethernet / Thunderbolt bridge, IPv4.
     ///  - direct: Apple's peer-to-peer Wi-Fi (AWDL — the link AirPlay and AirDrop use).
     ///            No shared router needed, just Wi-Fi on and the Macs near each other.
-    ///  - any:    host side: accept both.
-    public enum Link: String { case lan, direct, any }
+    ///  - tailscale: the person's own Tailscale network, from anywhere with internet.
+    ///  - any:    host side: accept them all.
+    public enum Link: String { case lan, direct, tailscale, any
+
+        /// Internet speeds and delays instead of those of one room.
+        public var far: Bool { self == .tailscale }
+        /// Biggest clipboard worth sending: it holds up the picture and the keys until it is through.
+        public var maxClipboardBytes: Int { far ? 1 << 20 : .max }
+    }
 
     public static func parameters(code: String, link: Link = .any, interface: NWInterface? = nil) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
@@ -60,6 +67,12 @@ public enum Beam {
             // so pin the connection to the awdl interface Bonjour found the host on.
             params.includePeerToPeer = true
             if let interface { params.requiredInterface = interface }
+        case .tailscale:
+            // Only through a VPN interface (macOS calls those "other"). With Tailscale off, its
+            // 100.x addresses would otherwise go out to the internet provider's network.
+            // (Requiring .other does nothing: it is also the value for "no requirement".)
+            params.includePeerToPeer = false
+            params.prohibitedInterfaceTypes = [.wifi, .wiredEthernet, .cellular, .loopback]
         case .any:
             params.includePeerToPeer = true
         }
@@ -84,6 +97,55 @@ public enum MsgType: UInt8 {
     case fileAck = 18         // u32 id, u64 bytes received so far
     case fileDone = 19        // u32 id
     case fileCancel = 20      // u32 id, u8 side (0 = sender's own transfer, 1 = the receiver gave up on it)
+    case displayRequest = 21  // view → host: DisplayRequest (which screen to stream, at what size)
+    case hostNotice = 22      // host → view: UTF-8 text to show while there is no picture (line 1 = title)
+    case hostAddress = 23     // host → view: HostAddress (how to reach it from far away)
+}
+
+/// Sent by the viewer right after connecting. `extend` asks the host for a virtual display of
+/// the viewer's own size (like Sidecar); otherwise the host mirrors its main display.
+public struct DisplayRequest {
+    public var extend: Bool
+    /// With `extend`: make that display the host's main one (menu bar, Dock, open windows).
+    public var main: Bool
+    /// The person just picked `main`: take it even if another viewer has it.
+    public var takeMain: Bool
+    public var pixelWidth: Int, pixelHeight: Int   // what the viewer's screen shows, in pixels
+    public var pointWidth: Int, pointHeight: Int   // same in points (pixels / backing scale)
+    public var mmWidth: Int, mmHeight: Int         // physical size, for a sensible DPI
+    public var fps: Int
+    public var viewerID: String                    // stable per viewer Mac, to keep its display across reconnects
+    public var viewerName: String
+
+    public init(extend: Bool, main: Bool = false, takeMain: Bool = false, pixelWidth: Int, pixelHeight: Int, pointWidth: Int, pointHeight: Int,
+                mmWidth: Int, mmHeight: Int, fps: Int, viewerID: String, viewerName: String) {
+        self.extend = extend; self.main = extend && main; self.takeMain = self.main && takeMain
+        self.pixelWidth = pixelWidth; self.pixelHeight = pixelHeight
+        self.pointWidth = pointWidth; self.pointHeight = pointHeight
+        self.mmWidth = mmWidth; self.mmHeight = mmHeight
+        self.fps = fps; self.viewerID = viewerID; self.viewerName = viewerName
+    }
+
+    public var hiDPI: Bool { pixelWidth >= pointWidth * 3 / 2 }
+
+    public var data: Data {
+        var w = ByteWriter()
+        w.u8(!extend ? 0 : !main ? 1 : !takeMain ? 2 : 3)
+        for v in [pixelWidth, pixelHeight, pointWidth, pointHeight, mmWidth, mmHeight] { w.u16(UInt16(clamping: v)) }
+        w.u8(UInt8(clamping: fps))
+        for s in [viewerID, viewerName] { let b = Data(s.utf8.prefix(200)); w.u16(UInt16(b.count)); w.bytes(b) }
+        return w.data
+    }
+
+    public init?(_ data: Data) {
+        var r = ByteReader(data)
+        guard let e = try? r.u8(), let pw = try? r.u16(), let ph = try? r.u16(), let qw = try? r.u16(), let qh = try? r.u16(),
+              let mw = try? r.u16(), let mh = try? r.u16(), let f = try? r.u8(),
+              let il = try? r.u16(), let id = try? r.take(Int(il)), let nl = try? r.u16(), let nm = try? r.take(Int(nl)) else { return nil }
+        self.init(extend: e >= 1, main: e >= 2, takeMain: e == 3, pixelWidth: Int(pw), pixelHeight: Int(ph), pointWidth: Int(qw), pointHeight: Int(qh),
+                  mmWidth: Int(mw), mmHeight: Int(mh), fps: Int(f),
+                  viewerID: String(decoding: id, as: UTF8.self), viewerName: String(decoding: nm, as: UTF8.self))
+    }
 }
 
 public enum Codec: UInt8 { case h264 = 0, hevc = 1 }

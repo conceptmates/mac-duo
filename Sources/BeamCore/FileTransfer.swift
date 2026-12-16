@@ -97,8 +97,13 @@ public final class FileTransfer {
     public var onLog: ((String) -> Void)?
 
     private let queue: DispatchQueue
-    private static let chunk = 128 * 1024
-    private static let window: UInt64 = 2
+    /// Over the internet: smaller chunks, and only about 0.2 s worth of them in flight at the speed
+    /// measured so far, so a slow link isn't blocked for the picture and a fast one is still used.
+    public var far = false
+    private var chunk: Int { far ? 32 * 1024 : 128 * 1024 }
+    private func window(_ o: Outgoing) -> UInt64 {
+        far ? UInt64(min(32, max(2, Int(o.meter.rate * 0.2) / chunk + 1))) : 2
+    }
     private static let folderSuffix = ".macduo-folder.zip"
 
     public init(queue: DispatchQueue) { self.queue = queue }
@@ -142,9 +147,13 @@ public final class FileTransfer {
     }
     private var pendingURLs: [URL] = []
     private var current: Outgoing?
-    private var packing: String? // a folder is being zipped; it counts as the current send
+    private var packingURL: URL?
+    private var packing: String? { didSet { if packing == nil { packingURL = nil } } } // a folder is being zipped; it counts as the current send
     private var packGeneration = 0
     private var nextID: UInt32 = 1
+
+    /// Something is being sent or received. Call on `queue`.
+    public var busy: Bool { current != nil || packing != nil || !pendingURLs.isEmpty || !incoming.isEmpty }
 
     /// Queue files/folders for sending. Safe from any thread.
     public func sendFiles(_ urls: [URL]) {
@@ -193,6 +202,7 @@ public final class FileTransfer {
                 .appendingPathComponent(UUID().uuidString)
                 .appendingPathComponent(url.lastPathComponent + Self.folderSuffix)
             packing = url.lastPathComponent
+            packingURL = url
             let gen = packGeneration
             emit(TransferStatus(name: url.lastPathComponent, incoming: false, state: .preparing, bytes: 0, total: 0,
                                 bytesPerSecond: 0, elapsed: 0, queued: pendingURLs.count, isFolder: true))
@@ -242,8 +252,8 @@ public final class FileTransfer {
 
     private func pump() {
         guard var o = current else { return }
-        while o.sent < o.size, (o.sent - o.acked) / UInt64(Self.chunk) < Self.window {
-            let data = (try? o.handle.read(upToCount: Self.chunk)) ?? Data()
+        while o.sent < o.size, (o.sent - o.acked) / UInt64(chunk) < window(o) {
+            let data = (try? o.handle.read(upToCount: chunk)) ?? Data()
             if data.isEmpty { break }
             var w = ByteWriter()
             w.u32(o.id); w.u64(o.sent); w.bytes(data)
@@ -357,12 +367,27 @@ public final class FileTransfer {
         }
     }
 
+    /// What this connection hasn't begun to send, for the one that takes over. Call on `queue`.
+    public func takeUnsent() -> [URL] {
+        let urls = (packingURL.map { [$0] } ?? []) + pendingURLs
+        pendingURLs.removeAll()
+        if packing != nil { packing = nil; packGeneration += 1 }
+        return urls
+    }
+
     /// The connection went away: drop partial files, forget queued sends.
     public func reset() {
         for (id, inc) in incoming { dropIncoming(id, inc, .failed) }
         if let o = current { closeOutgoing(o); emitOut(o, .failed) }
-        if packing != nil { packing = nil; packGeneration += 1 }
+        let lost = pendingURLs.count
         pendingURLs.removeAll()
+        if let name = packing {
+            packing = nil
+            packGeneration += 1
+            onLog?("files: connection lost while packing \(name) (\(lost) more waiting)")
+            emit(TransferStatus(name: name, incoming: false, state: .failed, bytes: 0, total: 0,
+                                bytesPerSecond: 0, elapsed: 0, queued: 0, isFolder: true))
+        }
     }
 
     private func dropIncoming(_ id: UInt32, _ inc: Incoming, _ state: TransferStatus.State) {

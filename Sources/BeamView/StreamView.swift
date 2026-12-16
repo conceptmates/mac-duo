@@ -41,6 +41,45 @@ final class StreamView: NSView {
 
     let hud = TransferHUD(frame: .zero)
 
+    // MARK: Message while there is no picture
+
+    private let messageTitle = NSTextField(labelWithString: "")
+    private let messageDetail = NSTextField(wrappingLabelWithString: "")
+    private lazy var messageBox: NSStackView = {
+        messageTitle.font = .systemFont(ofSize: 22, weight: .semibold)
+        messageTitle.textColor = .white
+        messageTitle.alignment = .center
+        messageDetail.font = .systemFont(ofSize: 14)
+        messageDetail.textColor = NSColor.white.withAlphaComponent(0.7)
+        messageDetail.alignment = .center
+        messageDetail.isSelectable = false
+        let s = NSStackView(views: [messageTitle, messageDetail])
+        s.orientation = .vertical
+        s.spacing = 8
+        s.wantsLayer = true
+        s.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
+        s.layer?.cornerRadius = 14
+        s.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+        s.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(s)
+        NSLayoutConstraint.activate([
+            s.centerXAnchor.constraint(equalTo: centerXAnchor),
+            s.centerYAnchor.constraint(equalTo: centerYAnchor),
+            s.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.9),
+            messageDetail.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+        ])
+        return s
+    }()
+
+    /// Says why the window has no live picture. nil = there is one. Call on main.
+    func showMessage(_ title: String?, _ detail: String = "") {
+        guard let title else { messageBox.isHidden = true; return }
+        messageTitle.stringValue = title
+        messageDetail.stringValue = detail
+        messageDetail.isHidden = detail.isEmpty
+        messageBox.isHidden = false
+    }
+
     /// Progress card for file transfers (replaces the plain text toast for those).
     func showTransfer(_ s: TransferStatus) {
         toastHide?.cancel()
@@ -133,7 +172,27 @@ final class StreamView: NSView {
     // frame at capture + that offset + `bufferMs`, paced by the display's refresh. Wi-Fi
     // jitter up to `bufferMs` disappears; 0 ms = show on arrival (lowest latency).
 
-    var bufferMs: Double = 120
+    /// Fixed wait in ms, or `autoBuffer`: only as long as the link's hiccups of the last few seconds need.
+    var bufferMs: Double = StreamView.autoBuffer
+    static let autoBuffer = -1.0
+    private var autoMs = 40.0, lastArrival: Int64 = 0
+    private var lateness: [Double] = []
+    /// Call with `lock` held. `late`: ms this frame took longer than the best ones.
+    private func adapt(late: Double, now: Int64) -> Double {
+        let dt = Double(now - lastArrival) / 1e9
+        lastArrival = now
+        // A single update on a still screen (a typed letter, a click): nothing to smooth, show it.
+        if dt > 0.15 { return 10 }
+        // Moving picture: wait as long as 9 of 10 recent frames need. Waiting for the worst one
+        // would make everything late because of it; that one just shows a moment later.
+        lateness.append(late)
+        if lateness.count > 180 { lateness.removeFirst(60) }
+        let recent = lateness.suffix(120).sorted()
+        let want = min(120, max(15, recent[recent.count * 9 / 10] + 5))
+        autoMs += max(-30 * dt, min(150 * dt, want - autoMs)) // glide: a sudden change shows as a skip
+        return autoMs
+    }
+    private var waits: [Double] = [] // what frames really waited, for the log
     private let lock = NSLock()
     private var pending: [(due: Int64, payload: Data)] = []
     private var minDelay: Int64?
@@ -158,8 +217,8 @@ final class StreamView: NSView {
         let captured = Int64(bitPattern: (try? r.u64()) ?? 0)
         let now = Self.nowNs()
         lock.lock()
-        let buffer = bufferMs
-        if captured == 0 || buffer <= 0 {
+        let fixed = bufferMs
+        if captured == 0 || fixed == 0 {
             lock.unlock()
             decode(payload)
             DispatchQueue.main.async { self.showTimes.append(Double(Self.nowNs()) / 1e6) }
@@ -169,8 +228,10 @@ final class StreamView: NSView {
         // Track the best-case delay; creep up slowly (~1 ms/s) so clock drift or a route
         // change can't leave us showing frames too early forever.
         if let m = minDelay, d >= m { minDelay = m + 15_000 } else { minDelay = d }
+        let buffer = fixed < 0 ? adapt(late: Double(d - minDelay!) / 1e6, now: now) : fixed
         let due = captured + minDelay! + Int64(buffer * 1e6)
         pending.append((due, payload))
+        waits.append(max(0, Double(due - now) / 1e6) + max(0, Double(d - minDelay!) / 1e6))
         lock.unlock()
     }
 
@@ -194,14 +255,16 @@ final class StreamView: NSView {
         guard let f = showTimes.first, let l = showTimes.last, l - f > 5000 else { return }
         let gaps = zip(showTimes.dropFirst(), showTimes).map { $0 - $1 }.sorted()
         let p95 = gaps[min(gaps.count - 1, Int(Double(gaps.count) * 0.95))]
-        BeamLog.info(String(format: "beam-pacing: buffer %.0f ms, %.1f fps shown, gap median %.1f p95 %.1f max %.1f ms, >50ms gaps %d, catch-ups %d",
-              bufferMs, Double(showTimes.count - 1) / ((l - f) / 1000), gaps[gaps.count / 2], p95, gaps.last ?? 0,
+        BeamLog.info(String(format: "beam-pacing: %@buffer %.0f ms, %.1f fps shown, gap median %.1f p95 %.1f max %.1f ms, >50ms gaps %d, catch-ups %d",
+              window?.occlusionState.contains(.visible) == true ? "" : "(window covered) ", bufferMs < 0 ? autoMs : bufferMs, Double(showTimes.count - 1) / ((l - f) / 1000), gaps[gaps.count / 2], p95, gaps.last ?? 0,
               gaps.filter { $0 > 50 }.count, lateFrames))
         showTimes.removeAll()
+        lock.lock(); let w = waits.sorted(); waits.removeAll(); lock.unlock()
+        if !w.isEmpty { BeamLog.info(String(format: "beam-delay: typical %.0f ms, slowest 5%% %.0f ms on top of the best case (%d frames)", w[w.count / 2], w[min(w.count - 1, w.count * 95 / 100)], w.count)) }
     }
 
     func resetPacing() {
-        lock.lock(); pending.removeAll(); minDelay = nil; lock.unlock()
+        lock.lock(); pending.removeAll(); minDelay = nil; lateness.removeAll(); lock.unlock()
     }
 
     private func decode(_ payload: Data) {

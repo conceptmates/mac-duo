@@ -2,7 +2,7 @@ import Foundation
 import Network
 import BeamCore
 // Test client.
-//   BeamProbe <host-ip> <code> [seconds]                 connect by IP (LAN)
+//   BeamProbe <host-ip> <code> [seconds]                 connect by IP (LAN or Tailscale)
 //   BeamProbe browse <code> <lan|direct|any> [seconds]   find via Bonjour, connect over that link
 let a = CommandLine.arguments
 let q = DispatchQueue(label: "probe")
@@ -24,6 +24,14 @@ func run(_ endpoint: NWEndpoint, code: String, link: Beam.Link, interface: NWInt
         print(String(format: "%.0fms", Date().timeIntervalSince(t0) * 1000), "state:", st)
         if case .ready = st {
             if let p = c.connection.currentPath { print("path:", p.availableInterfaces.map { "\($0.name)(\($0.type))" }, "local:", p.localEndpoint.map { "\($0)" } ?? "-", "remote:", p.remoteEndpoint.map { "\($0)" } ?? "-") }
+            // --extend W H [scale]: ask for a virtual display of that pixel size (like a viewer would); --main makes it the host's main one
+            if let i = a.firstIndex(of: "--extend"), a.count > i + 2, let w = Int(a[i+1]), let h = Int(a[i+2]) {
+                let sc = a.count > i + 3 ? Int(a[i+3]) ?? 1 : 1
+                let req = DisplayRequest(extend: true, main: a.contains("--main"), pixelWidth: w, pixelHeight: h, pointWidth: w / sc, pointHeight: h / sc,
+                                         mmWidth: 0, mmHeight: 0, fps: 60, viewerID: "probe-\(w)x\(h)", viewerName: "BeamProbe")
+                c.send(.displayRequest, req.data)
+                print("asked for own display \(w)x\(h) px @\(sc)x")
+            }
             c.send(.keyframeRequest, Data())
             // --send <path> [path…]: transfer files/folders to the host
             if let i = a.firstIndex(of: "--send") {
@@ -56,7 +64,14 @@ func run(_ endpoint: NWEndpoint, code: String, link: Beam.Link, interface: NWInt
     }
     c.onMessage = { t, d in
         switch t {
-        case .format: formats += 1
+        case .format:
+            formats += 1
+            var r = ByteReader(d)
+            if formats == 1, let _ = try? r.u8(), let w = try? r.u32(), let h = try? r.u32() { print("stream size: \(w)x\(h)") }
+        case .hostAddress:
+            print("host address:", HostAddress(d).map { "\($0.name) port \($0.port) tailscale \($0.tailscale)" } ?? "unreadable")
+        case .hostNotice:
+            print("host says:", String(decoding: d, as: UTF8.self))
         case .fileOffer, .fileChunk, .fileAck, .fileDone, .fileCancel:
             files?.handle(t, d)
         case .pong:
@@ -91,7 +106,8 @@ if browse {
     }
     b.start(queue: q)
 } else {
-    run(.hostPort(host: .init(a[1]), port: .init(rawValue: Beam.defaultPort)!), code: code, link: .lan)
+    let far = Tailscale.resolve(a[1])
+    run(.hostPort(host: .init(far ?? a[1]), port: .init(rawValue: Beam.defaultPort)!), code: code, link: far != nil ? .tailscale : .lan)
 }
 
 q.asyncAfter(deadline: .now() + secs) {
@@ -107,6 +123,7 @@ q.asyncAfter(deadline: .now() + secs) {
         print(String(format: "fps %.1f  frame gap median %.1f  p95 %.1f  max %.1f ms  (gaps >50ms: %d)",
                      Double(arrivals.count - 1) / span, g(0.5), g(0.95), gaps.last!, gaps.filter { $0 > 50 }.count))
     }
+    if let f = first, secs > f { print(String(format: "video bitrate %.1f Mbps", Double(bytes) * 8 / (secs - f) / 1e6)) }
     print("formats=\(formats) frames=\(frames) keyframes=\(keys) KB=\(bytes/1024) firstFrame=\(first.map { String(format: "%.0fms", $0*1000) } ?? "none")")
     exit(frames > 0 ? 0 : 1)
 }

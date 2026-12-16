@@ -2,9 +2,14 @@ import Foundation
 import ScreenCaptureKit
 import CoreMedia
 
-/// Captures the main display with ScreenCaptureKit and hands complete frames to `onFrame`.
+/// Captures one display (main or a virtual one) with ScreenCaptureKit and hands complete frames to `onFrame`.
 final class Capturer: NSObject, SCStreamOutput, SCStreamDelegate {
-    private var stream: SCStream?
+    private let lock = NSLock()
+    private var _stream: SCStream?
+    private var stream: SCStream? {
+        get { lock.lock(); defer { lock.unlock() }; return _stream }
+        set { lock.lock(); _stream = newValue; lock.unlock() }
+    }
     let queue: DispatchQueue
     var onFrame: ((CVPixelBuffer, CMTime) -> Void)?
     var showsCursor = false
@@ -15,11 +20,25 @@ final class Capturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     var isRunning: Bool { stream != nil }
 
-    /// Returns the encoded size (pixels, even numbers).
-    func start(maxWidth: Int, fps: Int) async throws -> (Int, Int) {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let main = CGMainDisplayID()
-        guard let display = content.displays.first(where: { $0.displayID == main }) ?? content.displays.first else {
+    /// Fails if macOS won't let us capture. Asked before making a display nobody could see.
+    static func checkAccess() async throws {
+        _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    }
+
+    /// `ready` gets the encoded size (pixels, even numbers) before the first frame can arrive:
+    /// a still screen may only ever produce that one frame, so the encoder must exist by then.
+    /// `display` nil = the main display. A just-created virtual display can take a moment to show up.
+    func start(display wanted: CGDirectDisplayID? = nil, maxWidth: Int, fps: Int,
+               ready: (Int, Int) throws -> Void) async throws {
+        let target = wanted ?? CGMainDisplayID()
+        var found: SCDisplay?
+        for _ in 0..<30 {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            found = content.displays.first(where: { $0.displayID == target }) ?? (wanted == nil ? content.displays.first : nil)
+            if found != nil { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard let display = found else {
             throw NSError(domain: "Beam", code: 2, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
         }
         displayID = display.displayID
@@ -28,6 +47,9 @@ final class Capturer: NSObject, SCStreamOutput, SCStreamDelegate {
         var h = mode?.pixelHeight ?? display.height
         if w > maxWidth { h = h * maxWidth / w; w = maxWidth }
         w &= ~1; h &= ~1
+        guard w > 1, h > 1 else {
+            throw NSError(domain: "Beam", code: 2, userInfo: [NSLocalizedDescriptionKey: "the display is not ready"])
+        }
 
         let cfg = SCStreamConfiguration()
         cfg.width = w
@@ -39,10 +61,10 @@ final class Capturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
         let s = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: cfg, delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try ready(w, h)
         try await s.startCapture()
         stream = s
         log("capture: display \(display.displayID) \(w)x\(h)@\(fps)")
-        return (w, h)
     }
 
     func stop() {
@@ -63,6 +85,7 @@ final class Capturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         log("capture: stopped with error \(error.localizedDescription)")
+        guard self.stream === stream else { return } // an old one, already replaced or stopped
         self.stream = nil
         onStop?(error)
     }
