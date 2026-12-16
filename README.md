@@ -107,3 +107,7 @@ the same lets existing permissions and pairing carry over.
 Bump `VERSION`, commit, then run `tools/release.sh`. It builds and signs the apps, uploads
 the zips to a GitHub release, and updates the casks in
 [conceptmates/homebrew-macduo](https://github.com/conceptmates/homebrew-macduo).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
